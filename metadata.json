@@ -1,0 +1,6 @@
+{
+  "name": "PNG-Tuber Avatar Engine",
+  "description": "Real-time microphone-reactive PNG-tuber avatar engine with custom state slots, blinking, and bounce physics.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
+}
