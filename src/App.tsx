@@ -4,22 +4,37 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Eye, EyeOff, Mic, MicOff } from 'lucide-react';
+import {
+  AlertCircle,
+  Eye,
+  EyeOff,
+  Maximize2,
+  Mic,
+  MicOff,
+  Sun,
+} from 'lucide-react';
 import { AvatarSlotGrid } from './components/AvatarSlotGrid';
 import { AvatarStage } from './components/AvatarStage';
 import { BackgroundControls } from './components/BackgroundControls';
+import { BlinkControls } from './components/BlinkControls';
+import { BroadcastFloatingControls } from './components/BroadcastFloatingControls';
 import { ExpressionSwitcher } from './components/ExpressionSwitcher';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { PositionControls } from './components/PositionControls';
 import { SceneControls } from './components/SceneControls';
 import { VolumeMeter } from './components/VolumeMeter';
 import { useAutoBlink } from './hooks/useAutoBlink';
 import { useMicEngine } from './hooks/useMicEngine';
+import { useWakeLock } from './hooks/useWakeLock';
 import {
   AvatarSlotKey,
   BackgroundMedia,
   BackgroundMode,
+  BackgroundTransform,
+  BlinkSettings,
   BreakAvatarMode,
   CustomAvatarImages,
+  DEFAULT_BACKGROUND_TRANSFORM,
   DEFAULT_TRANSFORM,
   ExpressionId,
   ExpressionImagesMap,
@@ -36,15 +51,17 @@ import {
   deleteExpressionBlobs,
   loadAllAvatarSlots,
   loadBackgroundMedia,
+  loadBlinkSettings,
   loadMicSettings,
   loadStageSettings,
   saveAvatarSlotBlob,
   saveBackgroundMediaBlob,
+  saveBlinkSettings,
   saveMicSettings,
   saveStageSettings,
 } from './utils/avatarStorage';
 
-type ControlTab = 'slots' | 'position' | 'background';
+type ControlTab = 'slots' | 'position' | 'background' | 'blink';
 
 function revokeSetUrls(set: CustomAvatarImages) {
   (Object.values(set) as (string | null)[]).forEach((url) => {
@@ -66,10 +83,17 @@ export default function App() {
   const [stageSettings, setStageSettings] = useState<StageSettings>(() =>
     loadStageSettings()
   );
+  const [blinkSettings, setBlinkSettings] = useState<BlinkSettings>(() =>
+    loadBlinkSettings()
+  );
 
   const [activeExpression, setActiveExpression] = useState<ExpressionId>('neutral');
   const [activeScene, setActiveScene] = useState<SceneId>('live');
   const [activeTab, setActiveTab] = useState<ControlTab>('slots');
+
+  const [isBroadcastMode, setIsBroadcastMode] = useState<boolean>(false);
+  const [wakeLockEnabled, setWakeLockEnabled] = useState<boolean>(false);
+  const [interactWithEmbed, setInteractWithEmbed] = useState<boolean>(false);
 
   const [expressionImages, setExpressionImages] = useState<ExpressionImagesMap>(() =>
     createEmptyExpressionImages()
@@ -93,7 +117,7 @@ export default function App() {
   imagesRef.current = expressionImages;
   bgMediaRef.current = backgroundMedia;
 
-  const isBlinking = useAutoBlink();
+  const { isBlinking, triggerManualBlink } = useAutoBlink(blinkSettings);
   const {
     isMicActive,
     isConnecting,
@@ -108,6 +132,8 @@ export default function App() {
     volumeTextRef,
   });
 
+  const wakeLock = useWakeLock(wakeLockEnabled);
+
   const isMutedByScene = activeScene !== 'live' && stageSettings.muteInBreak;
   const effectiveTalking = !isMutedByScene && (isTalking || isTestTalking);
 
@@ -120,6 +146,23 @@ export default function App() {
   useEffect(() => {
     saveStageSettings(stageSettings);
   }, [stageSettings]);
+
+  // Persist blink settings in localStorage
+  useEffect(() => {
+    saveBlinkSettings(blinkSettings);
+  }, [blinkSettings]);
+
+  // Allow Escape key to exit Broadcast Mode
+  useEffect(() => {
+    if (!isBroadcastMode) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsBroadcastMode(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isBroadcastMode]);
 
   // Starting Soon countdown timer ticker
   useEffect(() => {
@@ -176,6 +219,15 @@ export default function App() {
         URL.revokeObjectURL(bgMediaRef.current.url);
       }
     };
+  }, []);
+
+  const handleEnterBroadcast = useCallback(() => {
+    setIsBroadcastMode(true);
+    setWakeLockEnabled(true);
+  }, []);
+
+  const handleExitBroadcast = useCallback(() => {
+    setIsBroadcastMode(false);
   }, []);
 
   const handleUploadSlot = useCallback(
@@ -271,6 +323,20 @@ export default function App() {
     }));
   }, []);
 
+  const handleChangeBgTransform = useCallback((nextBgTransform: BackgroundTransform) => {
+    setStageSettings((prev) => ({
+      ...prev,
+      bgTransform: nextBgTransform,
+    }));
+  }, []);
+
+  const handleResetBgTransform = useCallback(() => {
+    setStageSettings((prev) => ({
+      ...prev,
+      bgTransform: DEFAULT_BACKGROUND_TRANSFORM,
+    }));
+  }, []);
+
   const handleUploadBackground = useCallback((file: File) => {
     const url = URL.createObjectURL(file);
     setBackgroundMedia((prev) => {
@@ -309,6 +375,22 @@ export default function App() {
     });
   }, []);
 
+  const handleChangeEmbedUrl = useCallback((url: string) => {
+    setStageSettings((prev) => ({
+      ...prev,
+      bgMode: 'embed',
+      embedUrl: url,
+    }));
+  }, []);
+
+  const handleClearEmbedUrl = useCallback(() => {
+    setInteractWithEmbed(false);
+    setStageSettings((prev) => ({
+      ...prev,
+      embedUrl: '',
+    }));
+  }, []);
+
   const handleChangeCountdownDuration = useCallback((seconds: number) => {
     setIsCountdownRunning(false);
     setCountdownRemainingSec(seconds);
@@ -320,50 +402,106 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0E1015] text-slate-100 flex flex-col">
-      {/* Compact Header */}
-      <header className="border-b border-[#1E222E] bg-[#0E1015]/95">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
-            PNG-Tuber Studio
-          </h1>
-          <div className="text-xs text-slate-400 whitespace-nowrap shrink-0">
-            {isMicActive ? 'Microphone Active' : 'Microphone Idle'}
+      {/* Compact Header (hidden in Broadcast Mode) */}
+      {!isBroadcastMode && (
+        <header className="border-b border-[#1E222E] bg-[#0E1015]/95">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+            <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
+              PNG-Tuber Studio
+            </h1>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <PWAInstallButton />
+
+              <button
+                type="button"
+                disabled={!wakeLock.isSupported}
+                onClick={() => setWakeLockEnabled((prev) => !prev)}
+                aria-pressed={wakeLockEnabled}
+                title={
+                  !wakeLock.isSupported
+                    ? 'Screen Wake Lock is not supported in this browser'
+                    : wakeLock.isLocked
+                      ? 'Screen Wake Lock active'
+                      : 'Keep screen awake while streaming'
+                }
+                className={`min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:opacity-45 disabled:cursor-not-allowed ${
+                  wakeLock.isLocked
+                    ? 'bg-amber-500/15 border-amber-400/60 text-amber-200'
+                    : wakeLockEnabled
+                      ? 'bg-[#1C212E] border-slate-500 text-slate-200'
+                      : 'bg-[#161922] border-[#252A36] text-slate-300 hover:text-white hover:border-slate-500'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">
+                  {!wakeLock.isSupported
+                    ? 'Wake N/A'
+                    : wakeLock.isLocked
+                      ? 'Screen Awake'
+                      : 'Keep Awake'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleEnterBroadcast}
+                className="min-h-[40px] px-3 sm:px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
+              >
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Broadcast / Hide Controls</span>
+                <span className="sm:hidden">Broadcast</span>
+              </button>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* Main Single-Page 9:16 Streaming Studio Workspace */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
+      <main
+        className={
+          isBroadcastMode
+            ? 'flex-1'
+            : 'flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6'
+        }
+      >
+        <div
+          className={
+            isBroadcastMode
+              ? ''
+              : 'grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start'
+          }
+        >
           {/* Left Column: Scene Switcher + 9:16 Stage Canvas + Stage Utilities + Expression Switcher */}
-          <div className="lg:col-span-6 space-y-3.5">
-            {/* 3 Quick-Switch Scenes */}
-            <div
-              role="group"
-              aria-label="Stream scene switcher"
-              className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#161922] border border-[#252A36]"
-            >
-              {SCENES.map((scene) => {
-                const isActive = activeScene === scene.id;
-                return (
-                  <button
-                    key={scene.id}
-                    type="button"
-                    aria-pressed={isActive}
-                    onClick={() => setActiveScene(scene.id)}
-                    className={`min-h-[44px] px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
-                      isActive
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'text-slate-300 hover:text-white hover:bg-[#1E222E]'
-                    }`}
-                  >
-                    {scene.label}
-                  </button>
-                );
-              })}
-            </div>
+          <div className={isBroadcastMode ? '' : 'lg:col-span-6 space-y-3.5'}>
+            {!isBroadcastMode && (
+              <div
+                role="group"
+                aria-label="Stream scene switcher"
+                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#161922] border border-[#252A36]"
+              >
+                {SCENES.map((scene) => {
+                  const isActive = activeScene === scene.id;
+                  return (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => setActiveScene(scene.id)}
+                      className={`min-h-[44px] px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                        isActive
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white hover:bg-[#1E222E]'
+                      }`}
+                    >
+                      {scene.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-            {/* Centered 9:16 Vertical Stage Canvas */}
+            {/* Centered 9:16 Vertical Stage Canvas (fills screen cleanly in Broadcast Mode) */}
             <AvatarStage
               expressionImages={expressionImages}
               activeExpression={activeExpression}
@@ -374,6 +512,10 @@ export default function App() {
               bgMode={stageSettings.bgMode}
               solidColor={stageSettings.solidColor}
               backgroundMedia={backgroundMedia}
+              embedUrl={stageSettings.embedUrl}
+              interactWithEmbed={interactWithEmbed}
+              bgTransform={stageSettings.bgTransform}
+              onChangeBgTransform={handleChangeBgTransform}
               activeScene={activeScene}
               startingSoonText={stageSettings.startingSoonText}
               brbText={stageSettings.brbText}
@@ -381,281 +523,320 @@ export default function App() {
               countdownRemainingSec={countdownRemainingSec}
               breakAvatarMode={stageSettings.breakAvatarMode}
               showSafeZone={stageSettings.showSafeZone}
+              isBroadcastMode={isBroadcastMode}
             />
 
-            {/* Stage Quick Tools: TikTok Safe-Zone Toggle + Hold to Test */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                aria-pressed={stageSettings.showSafeZone}
-                onClick={() =>
-                  setStageSettings((prev) => ({
-                    ...prev,
-                    showSafeZone: !prev.showSafeZone,
-                  }))
-                }
-                className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
-                  stageSettings.showSafeZone
-                    ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
-                    : 'bg-[#161922] border-[#252A36] text-slate-300 hover:text-white hover:border-slate-500'
-                }`}
-              >
-                {stageSettings.showSafeZone ? (
-                  <Eye className="w-4 h-4 shrink-0" />
-                ) : (
-                  <EyeOff className="w-4 h-4 shrink-0" />
-                )}
-                <span className="truncate">TikTok Safe Zone</span>
-              </button>
+            {!isBroadcastMode && (
+              <>
+                {/* Prominent Broadcast CTA + Safe-Zone + Hold to Test */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={stageSettings.showSafeZone}
+                    onClick={() =>
+                      setStageSettings((prev) => ({
+                        ...prev,
+                        showSafeZone: !prev.showSafeZone,
+                      }))
+                    }
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                      stageSettings.showSafeZone
+                        ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
+                        : 'bg-[#161922] border-[#252A36] text-slate-300 hover:text-white hover:border-slate-500'
+                    }`}
+                  >
+                    {stageSettings.showSafeZone ? (
+                      <Eye className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <EyeOff className="w-4 h-4 shrink-0" />
+                    )}
+                    <span className="truncate">TikTok Safe Zone</span>
+                  </button>
 
-              <button
-                type="button"
-                onPointerDown={() => setIsTestTalking(true)}
-                onPointerUp={() => setIsTestTalking(false)}
-                onPointerLeave={() => setIsTestTalking(false)}
-                onPointerCancel={() => setIsTestTalking(false)}
-                onKeyDown={(e) => {
-                  if (e.key === ' ' || e.key === 'Enter') {
-                    e.preventDefault();
-                    setIsTestTalking(true);
-                  }
-                }}
-                onKeyUp={(e) => {
-                  if (e.key === ' ' || e.key === 'Enter') {
-                    e.preventDefault();
-                    setIsTestTalking(false);
-                  }
-                }}
-                className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
-                  isTestTalking
-                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
-                    : 'bg-[#161922] border-[#252A36] text-slate-300 hover:text-white hover:border-slate-500'
-                }`}
-              >
-                Hold to Test Bounce
-              </button>
-            </div>
+                  <button
+                    type="button"
+                    onPointerDown={() => setIsTestTalking(true)}
+                    onPointerUp={() => setIsTestTalking(false)}
+                    onPointerLeave={() => setIsTestTalking(false)}
+                    onPointerCancel={() => setIsTestTalking(false)}
+                    onKeyDown={(e) => {
+                      if (e.key === ' ' || e.key === 'Enter') {
+                        e.preventDefault();
+                        setIsTestTalking(true);
+                      }
+                    }}
+                    onKeyUp={(e) => {
+                      if (e.key === ' ' || e.key === 'Enter') {
+                        e.preventDefault();
+                        setIsTestTalking(false);
+                      }
+                    }}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                      isTestTalking
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                        : 'bg-[#161922] border-[#252A36] text-slate-300 hover:text-white hover:border-slate-500'
+                    }`}
+                  >
+                    Hold to Test Bounce
+                  </button>
+                </div>
 
-            {/* Live Expression Switcher */}
-            <ExpressionSwitcher
-              activeExpression={activeExpression}
-              expressionImages={expressionImages}
-              onSelectExpression={setActiveExpression}
-            />
+                {/* Live Expression Switcher */}
+                <ExpressionSwitcher
+                  activeExpression={activeExpression}
+                  expressionImages={expressionImages}
+                  onSelectExpression={setActiveExpression}
+                />
+              </>
+            )}
           </div>
 
-          {/* Right Column: Contextual Scene Settings + Mic Engine + Studio Controls */}
-          <div className="lg:col-span-6 space-y-4">
-            {/* Contextual Scene Settings (shown when Starting Soon or BRB is active) */}
-            <SceneControls
-              activeScene={activeScene}
-              startingSoonText={stageSettings.startingSoonText}
-              brbText={stageSettings.brbText}
-              countdownEnabled={stageSettings.countdownEnabled}
-              countdownDurationSec={stageSettings.countdownDurationSec}
-              countdownRemainingSec={countdownRemainingSec}
-              isCountdownRunning={isCountdownRunning}
-              breakAvatarMode={stageSettings.breakAvatarMode}
-              muteInBreak={stageSettings.muteInBreak}
-              onChangeStartingSoonText={(text) =>
-                setStageSettings((prev) => ({ ...prev, startingSoonText: text }))
-              }
-              onChangeBrbText={(text) =>
-                setStageSettings((prev) => ({ ...prev, brbText: text }))
-              }
-              onToggleCountdownEnabled={(enabled) =>
-                setStageSettings((prev) => ({ ...prev, countdownEnabled: enabled }))
-              }
-              onChangeCountdownDuration={handleChangeCountdownDuration}
-              onToggleCountdownRun={() => setIsCountdownRunning((prev) => !prev)}
-              onResetCountdown={() => {
-                setIsCountdownRunning(false);
-                setCountdownRemainingSec(stageSettings.countdownDurationSec);
-              }}
-              onChangeBreakAvatarMode={(mode: BreakAvatarMode) =>
-                setStageSettings((prev) => ({ ...prev, breakAvatarMode: mode }))
-              }
-              onToggleMuteInBreak={(mute) =>
-                setStageSettings((prev) => ({ ...prev, muteInBreak: mute }))
-              }
-            />
-
-            {/* Microphone Engine & Voice Gate */}
-            <section
-              aria-label="Microphone engine and voice gate"
-              className="rounded-2xl bg-[#161922] border border-[#252A36] p-4 sm:p-5 space-y-4"
-            >
-              <VolumeMeter
-                threshold={threshold}
-                isMicActive={isMicActive}
-                isTalking={effectiveTalking}
-                meterFillRef={meterFillRef}
-                volumeTextRef={volumeTextRef}
+          {/* Right Column: Contextual Scene Settings + Mic Engine + Studio Controls (hidden in Broadcast Mode) */}
+          {!isBroadcastMode && (
+            <div className="lg:col-span-6 space-y-4">
+              {/* Contextual Scene Settings (shown when Starting Soon or BRB is active) */}
+              <SceneControls
+                activeScene={activeScene}
+                startingSoonText={stageSettings.startingSoonText}
+                brbText={stageSettings.brbText}
+                countdownEnabled={stageSettings.countdownEnabled}
+                countdownDurationSec={stageSettings.countdownDurationSec}
+                countdownRemainingSec={countdownRemainingSec}
+                isCountdownRunning={isCountdownRunning}
+                breakAvatarMode={stageSettings.breakAvatarMode}
+                muteInBreak={stageSettings.muteInBreak}
+                onChangeStartingSoonText={(text) =>
+                  setStageSettings((prev) => ({ ...prev, startingSoonText: text }))
+                }
+                onChangeBrbText={(text) =>
+                  setStageSettings((prev) => ({ ...prev, brbText: text }))
+                }
+                onToggleCountdownEnabled={(enabled) =>
+                  setStageSettings((prev) => ({ ...prev, countdownEnabled: enabled }))
+                }
+                onChangeCountdownDuration={handleChangeCountdownDuration}
+                onToggleCountdownRun={() => setIsCountdownRunning((prev) => !prev)}
+                onResetCountdown={() => {
+                  setIsCountdownRunning(false);
+                  setCountdownRemainingSec(stageSettings.countdownDurationSec);
+                }}
+                onChangeBreakAvatarMode={(mode: BreakAvatarMode) =>
+                  setStageSettings((prev) => ({ ...prev, breakAvatarMode: mode }))
+                }
+                onToggleMuteInBreak={(mute) =>
+                  setStageSettings((prev) => ({ ...prev, muteInBreak: mute }))
+                }
               />
 
-              {micError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2.5 rounded-xl bg-rose-950/50 border border-rose-500/40 px-3.5 py-2.5 text-xs text-rose-200"
-                >
-                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  <span>{micError}</span>
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={isConnecting}
-                onClick={isMicActive ? stopMic : startMic}
-                className={`w-full min-h-[48px] px-5 py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 active:scale-[0.99] ${
-                  isMicActive
-                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                    : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
-                } disabled:opacity-60 disabled:cursor-not-allowed`}
+              {/* Microphone Engine & Voice Gate */}
+              <section
+                aria-label="Microphone engine and voice gate"
+                className="rounded-2xl bg-[#161922] border border-[#252A36] p-4 sm:p-5 space-y-4"
               >
-                {isMicActive ? (
-                  <>
-                    <MicOff className="w-4 h-4" />
-                    <span>Stop Mic</span>
-                  </>
-                ) : (
-                  <>
-                    <Mic className="w-4 h-4" />
-                    <span>{isConnecting ? 'Requesting Mic...' : 'Start Mic'}</span>
-                  </>
+                <VolumeMeter
+                  threshold={threshold}
+                  isMicActive={isMicActive}
+                  isTalking={effectiveTalking}
+                  meterFillRef={meterFillRef}
+                  volumeTextRef={volumeTextRef}
+                />
+
+                {micError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 rounded-xl bg-rose-950/50 border border-rose-500/40 px-3.5 py-2.5 text-xs text-rose-200"
+                  >
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>{micError}</span>
+                  </div>
                 )}
-              </button>
 
-              <div className="border-t border-[#222734] pt-3.5 space-y-3.5">
-                {/* Sensitivity Threshold Slider */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <label
-                      htmlFor="threshold-slider"
-                      className="font-medium text-slate-300"
-                    >
-                      Sensitivity Threshold
-                    </label>
-                    <span className="font-mono-tabular text-amber-400 font-medium">
-                      {threshold}%
-                    </span>
+                <button
+                  type="button"
+                  disabled={isConnecting}
+                  onClick={isMicActive ? stopMic : startMic}
+                  className={`w-full min-h-[48px] px-5 py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 active:scale-[0.99] ${
+                    isMicActive
+                      ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                      : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                  } disabled:opacity-60 disabled:cursor-not-allowed`}
+                >
+                  {isMicActive ? (
+                    <>
+                      <MicOff className="w-4 h-4" />
+                      <span>Stop Mic</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-4 h-4" />
+                      <span>{isConnecting ? 'Requesting Mic...' : 'Start Mic'}</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="border-t border-[#222734] pt-3.5 space-y-3.5">
+                  {/* Sensitivity Threshold Slider */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <label
+                        htmlFor="threshold-slider"
+                        className="font-medium text-slate-300"
+                      >
+                        Sensitivity Threshold
+                      </label>
+                      <span className="font-mono-tabular text-amber-400 font-medium">
+                        {threshold}%
+                      </span>
+                    </div>
+                    <input
+                      id="threshold-slider"
+                      type="range"
+                      min={2}
+                      max={95}
+                      step={1}
+                      value={threshold}
+                      onChange={(e) => setThreshold(Number(e.target.value))}
+                      className="studio-slider"
+                    />
                   </div>
-                  <input
-                    id="threshold-slider"
-                    type="range"
-                    min={2}
-                    max={95}
-                    step={1}
-                    value={threshold}
-                    onChange={(e) => setThreshold(Number(e.target.value))}
-                    className="studio-slider"
-                  />
+
+                  {/* Hold / Release Delay Slider */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <label
+                        htmlFor="release-slider"
+                        className="font-medium text-slate-300"
+                      >
+                        Hold / Release Delay
+                      </label>
+                      <span className="font-mono-tabular text-slate-200 font-medium">
+                        {releaseDelayMs}ms
+                      </span>
+                    </div>
+                    <input
+                      id="release-slider"
+                      type="range"
+                      min={0}
+                      max={400}
+                      step={10}
+                      value={releaseDelayMs}
+                      onChange={(e) => setReleaseDelayMs(Number(e.target.value))}
+                      className="studio-slider"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {storageWarning && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 rounded-xl bg-amber-950/40 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-200"
+                >
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>{storageWarning}</span>
+                </div>
+              )}
+
+              {/* Segmented Dock for Avatar PNG Slots, Position & Scale, Background, and Blink */}
+              <div className="space-y-3">
+                <div
+                  role="tablist"
+                  aria-label="Stage customization panels"
+                  className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#161922] border border-[#252A36]"
+                >
+                  {(
+                    [
+                      { id: 'slots', label: 'Slots' },
+                      { id: 'position', label: 'Position' },
+                      { id: 'background', label: 'Backdrop' },
+                      { id: 'blink', label: 'Blink' },
+                    ] as const
+                  ).map((tab) => {
+                    const selected = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`min-h-[42px] px-2 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                          selected
+                            ? 'bg-[#252B3B] text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {/* Hold / Release Delay Slider */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <label
-                      htmlFor="release-slider"
-                      className="font-medium text-slate-300"
-                    >
-                      Hold / Release Delay
-                    </label>
-                    <span className="font-mono-tabular text-slate-200 font-medium">
-                      {releaseDelayMs}ms
-                    </span>
-                  </div>
-                  <input
-                    id="release-slider"
-                    type="range"
-                    min={0}
-                    max={400}
-                    step={10}
-                    value={releaseDelayMs}
-                    onChange={(e) => setReleaseDelayMs(Number(e.target.value))}
-                    className="studio-slider"
+                {activeTab === 'slots' && (
+                  <AvatarSlotGrid
+                    activeExpression={activeExpression}
+                    customImages={expressionImages[activeExpression]}
+                    onUploadSlot={handleUploadSlot}
+                    onClearSlot={handleClearSlot}
+                    onClearExpression={handleClearExpression}
                   />
-                </div>
+                )}
+
+                {activeTab === 'position' && (
+                  <PositionControls
+                    transform={stageSettings.transform}
+                    onChangeTransform={handleChangeTransform}
+                    onResetTransform={handleResetTransform}
+                  />
+                )}
+
+                {activeTab === 'background' && (
+                  <BackgroundControls
+                    bgMode={stageSettings.bgMode}
+                    solidColor={stageSettings.solidColor}
+                    backgroundMedia={backgroundMedia}
+                    embedUrl={stageSettings.embedUrl}
+                    interactWithEmbed={interactWithEmbed}
+                    bgTransform={stageSettings.bgTransform}
+                    onSelectSolidColor={handleSelectSolidColor}
+                    onUploadBackground={handleUploadBackground}
+                    onClearBackgroundMedia={handleClearBackgroundMedia}
+                    onChangeEmbedUrl={handleChangeEmbedUrl}
+                    onClearEmbedUrl={handleClearEmbedUrl}
+                    onToggleInteractWithEmbed={setInteractWithEmbed}
+                    onSelectMode={handleSelectBgMode}
+                    onChangeBgTransform={handleChangeBgTransform}
+                    onResetBgTransform={handleResetBgTransform}
+                  />
+                )}
+
+                {activeTab === 'blink' && (
+                  <BlinkControls
+                    settings={blinkSettings}
+                    onChangeSettings={setBlinkSettings}
+                    onTriggerManualBlink={triggerManualBlink}
+                  />
+                )}
               </div>
-            </section>
-
-            {storageWarning && (
-              <div
-                role="status"
-                className="flex items-start gap-2.5 rounded-xl bg-amber-950/40 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-200"
-              >
-                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <span>{storageWarning}</span>
-              </div>
-            )}
-
-            {/* Segmented Dock for Avatar PNG Slots, Position & Scale, and Background */}
-            <div className="space-y-3">
-              <div
-                role="tablist"
-                aria-label="Stage customization panels"
-                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#161922] border border-[#252A36]"
-              >
-                {(
-                  [
-                    { id: 'slots', label: 'PNG Slots' },
-                    { id: 'position', label: 'Position & Scale' },
-                    { id: 'background', label: 'Background' },
-                  ] as const
-                ).map((tab) => {
-                  const selected = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`min-h-[42px] px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
-                        selected
-                          ? 'bg-[#252B3B] text-white'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {activeTab === 'slots' && (
-                <AvatarSlotGrid
-                  activeExpression={activeExpression}
-                  customImages={expressionImages[activeExpression]}
-                  onUploadSlot={handleUploadSlot}
-                  onClearSlot={handleClearSlot}
-                  onClearExpression={handleClearExpression}
-                />
-              )}
-
-              {activeTab === 'position' && (
-                <PositionControls
-                  transform={stageSettings.transform}
-                  onChangeTransform={handleChangeTransform}
-                  onResetTransform={handleResetTransform}
-                />
-              )}
-
-              {activeTab === 'background' && (
-                <BackgroundControls
-                  bgMode={stageSettings.bgMode}
-                  solidColor={stageSettings.solidColor}
-                  backgroundMedia={backgroundMedia}
-                  onSelectSolidColor={handleSelectSolidColor}
-                  onUploadBackground={handleUploadBackground}
-                  onClearBackgroundMedia={handleClearBackgroundMedia}
-                  onSelectMode={handleSelectBgMode}
-                />
-              )}
             </div>
-          </div>
+          )}
         </div>
       </main>
+
+      {/* Translucent Floating Controls Pill in Broadcast Mode */}
+      {isBroadcastMode && (
+        <BroadcastFloatingControls
+          activeScene={activeScene}
+          activeExpression={activeExpression}
+          wakeLockEnabled={wakeLockEnabled}
+          wakeLockActive={wakeLock.isLocked}
+          wakeLockSupported={wakeLock.isSupported}
+          onSelectScene={setActiveScene}
+          onSelectExpression={setActiveExpression}
+          onToggleWakeLock={() => setWakeLockEnabled((prev) => !prev)}
+          onExitBroadcast={handleExitBroadcast}
+        />
+      )}
     </div>
   );
 }

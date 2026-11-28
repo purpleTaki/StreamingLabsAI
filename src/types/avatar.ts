@@ -4,9 +4,13 @@ export type ExpressionId = 'neutral' | 'happy' | 'angry' | 'shocked';
 
 export type SceneId = 'live' | 'starting' | 'brb';
 
-export type BackgroundMode = 'solid' | 'media';
+export type BackgroundMode = 'solid' | 'media' | 'embed';
+
+export type BackgroundFitMode = 'cover' | 'contain' | 'fill';
 
 export type BreakAvatarMode = 'hide' | 'dim';
+
+export type BlinkMode = 'random' | 'fixed' | 'off';
 
 export interface CustomAvatarImages {
   idle: string | null;
@@ -29,10 +33,28 @@ export interface StageTransform {
   scale: number; // Percentage (50 to 200)
 }
 
+export interface BackgroundTransform {
+  scale: number; // Percentage (100 to 250)
+  offsetX: number; // Percentage (-50 to 50)
+  offsetY: number; // Percentage (-50 to 50)
+  fitMode: BackgroundFitMode;
+}
+
+export interface BlinkSettings {
+  mode: BlinkMode;
+  minDelaySec: number; // 1 to 10
+  maxDelaySec: number; // 1 to 10
+  rapidMode: boolean;
+  fixedIntervalSec: number; // 0.5 to 10
+  durationMs: number; // 80 to 300
+}
+
 export interface StageSettings {
   transform: StageTransform;
   bgMode: BackgroundMode;
   solidColor: string;
+  embedUrl: string;
+  bgTransform: BackgroundTransform;
   showSafeZone: boolean;
   startingSoonText: string;
   brbText: string;
@@ -109,10 +131,28 @@ export const DEFAULT_TRANSFORM: StageTransform = {
   scale: 100,
 };
 
+export const DEFAULT_BACKGROUND_TRANSFORM: BackgroundTransform = {
+  scale: 100,
+  offsetX: 0,
+  offsetY: 0,
+  fitMode: 'cover',
+};
+
+export const DEFAULT_BLINK_SETTINGS: BlinkSettings = {
+  mode: 'random',
+  minDelaySec: 3,
+  maxDelaySec: 5,
+  rapidMode: false,
+  fixedIntervalSec: 3.5,
+  durationMs: 150,
+};
+
 export const DEFAULT_STAGE_SETTINGS: StageSettings = {
   transform: DEFAULT_TRANSFORM,
   bgMode: 'solid',
   solidColor: '#0F172A',
+  embedUrl: '',
+  bgTransform: DEFAULT_BACKGROUND_TRANSFORM,
   showSafeZone: false,
   startingSoonText: 'Stream Starting Soon',
   brbText: 'Be Right Back',

@@ -1,6 +1,9 @@
 import {
   AvatarSlotKey,
   BackgroundMedia,
+  BlinkSettings,
+  DEFAULT_BACKGROUND_TRANSFORM,
+  DEFAULT_BLINK_SETTINGS,
   DEFAULT_STAGE_SETTINGS,
   DEFAULT_TRANSFORM,
   ExpressionId,
@@ -17,6 +20,7 @@ const BACKGROUND_KEY = 'custom_bg';
 
 const MIC_SETTINGS_KEY = 'pngtuber:mic-settings:v1';
 const STAGE_SETTINGS_KEY = 'pngtuber:stage-settings:v1';
+const BLINK_SETTINGS_KEY = 'pngtuber:blink-settings:v1';
 
 export interface MicSettings {
   threshold: number;
@@ -298,13 +302,48 @@ export function loadStageSettings(): StageSettings {
       scale: clampNumber(parsed.transform?.scale, 50, 200, DEFAULT_TRANSFORM.scale),
     };
 
+    const rawFit = parsed.bgTransform?.fitMode;
+    const fitMode =
+      rawFit === 'contain' || rawFit === 'fill' || rawFit === 'cover'
+        ? rawFit
+        : DEFAULT_BACKGROUND_TRANSFORM.fitMode;
+
+    const bgTransform = {
+      scale: clampNumber(
+        parsed.bgTransform?.scale,
+        100,
+        250,
+        DEFAULT_BACKGROUND_TRANSFORM.scale
+      ),
+      offsetX: clampNumber(
+        parsed.bgTransform?.offsetX,
+        -50,
+        50,
+        DEFAULT_BACKGROUND_TRANSFORM.offsetX
+      ),
+      offsetY: clampNumber(
+        parsed.bgTransform?.offsetY,
+        -50,
+        50,
+        DEFAULT_BACKGROUND_TRANSFORM.offsetY
+      ),
+      fitMode,
+    };
+
+    const bgMode =
+      parsed.bgMode === 'media' || parsed.bgMode === 'embed' || parsed.bgMode === 'solid'
+        ? parsed.bgMode
+        : 'solid';
+
     return {
       transform,
-      bgMode: parsed.bgMode === 'media' ? 'media' : 'solid',
+      bgMode,
       solidColor:
         typeof parsed.solidColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.solidColor)
           ? parsed.solidColor
           : DEFAULT_STAGE_SETTINGS.solidColor,
+      embedUrl: typeof parsed.embedUrl === 'string' ? parsed.embedUrl : '',
+      bgTransform,
       showSafeZone: Boolean(parsed.showSafeZone),
       startingSoonText:
         typeof parsed.startingSoonText === 'string'
@@ -335,9 +374,76 @@ export function loadStageSettings(): StageSettings {
   }
 }
 
+export function isValidEmbedUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function saveStageSettings(settings: StageSettings): void {
   try {
     localStorage.setItem(STAGE_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+export function loadBlinkSettings(): BlinkSettings {
+  try {
+    const raw = localStorage.getItem(BLINK_SETTINGS_KEY);
+    if (!raw) return DEFAULT_BLINK_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<BlinkSettings>;
+
+    const mode =
+      parsed.mode === 'random' || parsed.mode === 'fixed' || parsed.mode === 'off'
+        ? parsed.mode
+        : DEFAULT_BLINK_SETTINGS.mode;
+
+    const minDelaySec = clampNumber(
+      parsed.minDelaySec,
+      1,
+      10,
+      DEFAULT_BLINK_SETTINGS.minDelaySec
+    );
+    const maxDelaySec = Math.max(
+      minDelaySec,
+      clampNumber(parsed.maxDelaySec, 1, 10, DEFAULT_BLINK_SETTINGS.maxDelaySec)
+    );
+
+    return {
+      mode,
+      minDelaySec,
+      maxDelaySec,
+      rapidMode: Boolean(parsed.rapidMode),
+      fixedIntervalSec: clampNumber(
+        parsed.fixedIntervalSec,
+        0.5,
+        10,
+        DEFAULT_BLINK_SETTINGS.fixedIntervalSec
+      ),
+      durationMs: clampNumber(
+        parsed.durationMs,
+        80,
+        300,
+        DEFAULT_BLINK_SETTINGS.durationMs
+      ),
+    };
+  } catch {
+    return DEFAULT_BLINK_SETTINGS;
+  }
+}
+
+export function saveBlinkSettings(settings: BlinkSettings): void {
+  try {
+    localStorage.setItem(BLINK_SETTINGS_KEY, JSON.stringify(settings));
   } catch {
     // Ignore storage quota or private-mode errors
   }
