@@ -4,31 +4,57 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, AlertCircle } from 'lucide-react';
+import { AlertCircle, Mic, MicOff } from 'lucide-react';
 import { AvatarSlotGrid } from './components/AvatarSlotGrid';
 import { AvatarStage } from './components/AvatarStage';
+import { ExpressionSwitcher } from './components/ExpressionSwitcher';
 import { VolumeMeter } from './components/VolumeMeter';
 import { useAutoBlink } from './hooks/useAutoBlink';
 import { useMicEngine } from './hooks/useMicEngine';
-import { AvatarSlotKey, CustomAvatarImages } from './types/avatar';
+import {
+  AvatarSlotKey,
+  CustomAvatarImages,
+  ExpressionId,
+  ExpressionImagesMap,
+  createEmptyExpressionImages,
+  createEmptySlotImages,
+} from './types/avatar';
+import {
+  deleteAvatarSlotBlob,
+  deleteExpressionBlobs,
+  loadAllAvatarSlots,
+  loadMicSettings,
+  saveAvatarSlotBlob,
+  saveMicSettings,
+} from './utils/avatarStorage';
 
-const EMPTY_IMAGES: CustomAvatarImages = {
-  idle: null,
-  talking: null,
-  blinkIdle: null,
-  blinkTalking: null,
-};
+function revokeSetUrls(set: CustomAvatarImages) {
+  (Object.values(set) as (string | null)[]).forEach((url) => {
+    if (url) URL.revokeObjectURL(url);
+  });
+}
+
+function revokeAllExpressionUrls(map: ExpressionImagesMap) {
+  Object.values(map).forEach(revokeSetUrls);
+}
 
 export default function App() {
-  const [threshold, setThreshold] = useState<number>(22);
-  const [releaseDelayMs, setReleaseDelayMs] = useState<number>(120);
-  const [customImages, setCustomImages] = useState<CustomAvatarImages>(EMPTY_IMAGES);
+  const [initialSettings] = useState(() => loadMicSettings());
+  const [threshold, setThreshold] = useState<number>(initialSettings.threshold);
+  const [releaseDelayMs, setReleaseDelayMs] = useState<number>(
+    initialSettings.releaseDelayMs
+  );
+  const [activeExpression, setActiveExpression] = useState<ExpressionId>('neutral');
+  const [expressionImages, setExpressionImages] = useState<ExpressionImagesMap>(() =>
+    createEmptyExpressionImages()
+  );
   const [isTestTalking, setIsTestTalking] = useState<boolean>(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   const meterFillRef = useRef<HTMLDivElement | null>(null);
   const volumeTextRef = useRef<HTMLSpanElement | null>(null);
-  const imagesRef = useRef<CustomAvatarImages>(customImages);
-  imagesRef.current = customImages;
+  const imagesRef = useRef<ExpressionImagesMap>(expressionImages);
+  imagesRef.current = expressionImages;
 
   const isBlinking = useAutoBlink();
   const {
@@ -47,49 +73,106 @@ export default function App() {
 
   const effectiveTalking = isTalking || isTestTalking;
 
-  const handleUploadSlot = useCallback((slot: AvatarSlotKey, file: File) => {
-    const objectUrl = URL.createObjectURL(file);
-    setCustomImages((prev) => {
-      const previousUrl = prev[slot];
-      if (previousUrl) {
-        URL.revokeObjectURL(previousUrl);
-      }
-      return {
-        ...prev,
-        [slot]: objectUrl,
-      };
-    });
-  }, []);
+  // Persist mic tuning settings in localStorage
+  useEffect(() => {
+    saveMicSettings({ threshold, releaseDelayMs });
+  }, [threshold, releaseDelayMs]);
 
-  const handleClearSlot = useCallback((slot: AvatarSlotKey) => {
-    setCustomImages((prev) => {
-      const previousUrl = prev[slot];
-      if (previousUrl) {
-        URL.revokeObjectURL(previousUrl);
-      }
-      return {
-        ...prev,
-        [slot]: null,
-      };
-    });
-  }, []);
+  // Hydrate saved PNG Blobs from IndexedDB on mount
+  useEffect(() => {
+    let isCancelled = false;
 
-  const handleClearAll = useCallback(() => {
-    setCustomImages((prev) => {
-      (Object.values(prev) as (string | null)[]).forEach((url) => {
-        if (url) URL.revokeObjectURL(url);
+    loadAllAvatarSlots()
+      .then((loadedMap) => {
+        if (isCancelled) {
+          revokeAllExpressionUrls(loadedMap);
+          return;
+        }
+        setExpressionImages((prev) => {
+          revokeAllExpressionUrls(prev);
+          return loadedMap;
+        });
+      })
+      .catch(() => {
+        if (!isCancelled) {
+          setStorageWarning('Could not load saved images from local browser storage.');
+        }
       });
-      return EMPTY_IMAGES;
-    });
+
+    return () => {
+      isCancelled = true;
+    };
   }, []);
 
-  // Revoke any remaining object URLs on unmount
+  // Revoke any active object URLs on unmount
   useEffect(() => {
     return () => {
-      (Object.values(imagesRef.current) as (string | null)[]).forEach((url) => {
-        if (url) URL.revokeObjectURL(url);
-      });
+      revokeAllExpressionUrls(imagesRef.current);
     };
+  }, []);
+
+  const handleUploadSlot = useCallback(
+    (expression: ExpressionId, slot: AvatarSlotKey, file: File) => {
+      const objectUrl = URL.createObjectURL(file);
+      setExpressionImages((prev) => {
+        const previousUrl = prev[expression][slot];
+        if (previousUrl) {
+          URL.revokeObjectURL(previousUrl);
+        }
+        return {
+          ...prev,
+          [expression]: {
+            ...prev[expression],
+            [slot]: objectUrl,
+          },
+        };
+      });
+
+      setStorageWarning(null);
+      saveAvatarSlotBlob(expression, slot, file).catch(() => {
+        setStorageWarning(
+          'Image loaded for this session, but saving to local IndexedDB failed.'
+        );
+      });
+    },
+    []
+  );
+
+  const handleClearSlot = useCallback(
+    (expression: ExpressionId, slot: AvatarSlotKey) => {
+      setExpressionImages((prev) => {
+        const previousUrl = prev[expression][slot];
+        if (previousUrl) {
+          URL.revokeObjectURL(previousUrl);
+        }
+        return {
+          ...prev,
+          [expression]: {
+            ...prev[expression],
+            [slot]: null,
+          },
+        };
+      });
+
+      deleteAvatarSlotBlob(expression, slot).catch(() => {
+        setStorageWarning('Cleared image, but could not update local IndexedDB.');
+      });
+    },
+    []
+  );
+
+  const handleClearExpression = useCallback((expression: ExpressionId) => {
+    setExpressionImages((prev) => {
+      revokeSetUrls(prev[expression]);
+      return {
+        ...prev,
+        [expression]: createEmptySlotImages(),
+      };
+    });
+
+    deleteExpressionBlobs(expression).catch(() => {
+      setStorageWarning('Cleared expression, but could not update local IndexedDB.');
+    });
   }, []);
 
   return (
@@ -109,15 +192,22 @@ export default function App() {
       {/* Main Single-Page Studio Workspace */}
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 sm:py-6 lg:py-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
-          {/* Left Column: Avatar Stage + Live Volume Meter + Start Mic */}
+          {/* Left Column: Avatar Stage + Live Expression Switcher + Volume Meter + Start Mic */}
           <div className="lg:col-span-7 space-y-4">
             <AvatarStage
-              customImages={customImages}
+              expressionImages={expressionImages}
+              activeExpression={activeExpression}
               isTalking={effectiveTalking}
               isBlinking={isBlinking}
               onTestTalkStart={() => setIsTestTalking(true)}
               onTestTalkEnd={() => setIsTestTalking(false)}
               isTestTalking={isTestTalking}
+            />
+
+            <ExpressionSwitcher
+              activeExpression={activeExpression}
+              expressionImages={expressionImages}
+              onSelectExpression={setActiveExpression}
             />
 
             {/* Mic Engine Panel */}
@@ -168,7 +258,7 @@ export default function App() {
             </section>
           </div>
 
-          {/* Right Column: Reactivity Controls + 4 Custom PNG Slots */}
+          {/* Right Column: Reactivity Controls + Per-Expression 4 Custom PNG Slots */}
           <div className="lg:col-span-5 space-y-4">
             {/* Sensitivity & Hold/Release Gate Controls */}
             <section
@@ -230,12 +320,23 @@ export default function App() {
               </div>
             </section>
 
-            {/* 4 Custom PNG State Slots */}
+            {storageWarning && (
+              <div
+                role="status"
+                className="flex items-start gap-2.5 rounded-xl bg-amber-950/40 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-200"
+              >
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>{storageWarning}</span>
+              </div>
+            )}
+
+            {/* 4 Custom PNG State Slots for the Active Expression */}
             <AvatarSlotGrid
-              customImages={customImages}
+              activeExpression={activeExpression}
+              customImages={expressionImages[activeExpression]}
               onUploadSlot={handleUploadSlot}
               onClearSlot={handleClearSlot}
-              onClearAll={handleClearAll}
+              onClearExpression={handleClearExpression}
             />
           </div>
         </div>

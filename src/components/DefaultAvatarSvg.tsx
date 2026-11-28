@@ -1,22 +1,32 @@
 import React from 'react';
+import { ExpressionId } from '../types/avatar';
 
 interface DefaultAvatarSvgProps {
   isTalking: boolean;
   isBlinking: boolean;
+  expression?: ExpressionId;
 }
 
 export const DefaultAvatarSvg: React.FC<DefaultAvatarSvgProps> = ({
   isTalking,
   isBlinking,
+  expression = 'neutral',
 }) => {
+  const isHappy = expression === 'happy';
+  const isAngry = expression === 'angry';
+  const isShocked = expression === 'shocked';
+
+  const eyeRadiusY = isShocked ? 20 : 17;
+  const eyeRadiusX = isShocked ? 16 : 14;
+
   return (
     <svg
       viewBox="0 0 320 320"
       className="w-full h-full max-w-[270px] max-h-[270px] select-none drop-shadow-[0_14px_26px_rgba(0,0,0,0.45)]"
       role="img"
-      aria-label={`Built-in character avatar (${isTalking ? 'talking' : 'idle'}, ${
-        isBlinking ? 'blinking' : 'eyes open'
-      })`}
+      aria-label={`Built-in character avatar (${expression}, ${
+        isTalking ? 'talking' : 'idle'
+      }, ${isBlinking ? 'blinking' : 'eyes open'})`}
     >
       <defs>
         <linearGradient id="avatarBodyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -78,7 +88,6 @@ export const DefaultAvatarSvg: React.FC<DefaultAvatarSvgProps> = ({
         strokeWidth="4.5"
         strokeLinejoin="round"
       />
-      {/* Collar strings */}
       <path
         d="M 142 234 L 140 264 M 178 234 L 180 264"
         stroke="#ECFDF5"
@@ -135,15 +144,68 @@ export const DefaultAvatarSvg: React.FC<DefaultAvatarSvgProps> = ({
       />
 
       {/* Soft Cheek Blush */}
-      <ellipse cx="104" cy="186" rx="14" ry="8" fill="#FB7185" opacity="0.34" />
-      <ellipse cx="216" cy="186" rx="14" ry="8" fill="#FB7185" opacity="0.34" />
+      <ellipse
+        cx="104"
+        cy="186"
+        rx="14"
+        ry="8"
+        fill={isAngry ? '#F43F5E' : '#FB7185'}
+        opacity={isHappy ? 0.5 : isAngry ? 0.42 : 0.34}
+      />
+      <ellipse
+        cx="216"
+        cy="186"
+        rx="14"
+        ry="8"
+        fill={isAngry ? '#F43F5E' : '#FB7185'}
+        opacity={isHappy ? 0.5 : isAngry ? 0.42 : 0.34}
+      />
 
-      {/* Eyes: Open vs Blinking */}
+      {/* Eyes: Open vs Blinking + Expression */}
       {isBlinking ? (
         <g stroke="#1E293B" strokeWidth="5.5" strokeLinecap="round" fill="none">
-          {/* Happy/relaxed closed eyes */}
-          <path d="M 103 166 Q 118 176 133 166" />
-          <path d="M 187 166 Q 202 176 217 166" />
+          {isHappy ? (
+            <>
+              <path d="M 103 168 Q 118 156 133 168" />
+              <path d="M 187 168 Q 202 156 217 168" />
+            </>
+          ) : (
+            <>
+              <path d="M 103 166 Q 118 176 133 166" />
+              <path d="M 187 166 Q 202 176 217 166" />
+            </>
+          )}
+        </g>
+      ) : isHappy ? (
+        <g stroke="#1E293B" strokeWidth="5.5" strokeLinecap="round" fill="none">
+          <path d="M 103 168 Q 118 150 133 168" />
+          <path d="M 187 168 Q 202 150 217 168" />
+        </g>
+      ) : isShocked ? (
+        <g>
+          <ellipse
+            cx="118"
+            cy="163"
+            rx={eyeRadiusX}
+            ry={eyeRadiusY}
+            fill="#FFFFFF"
+            stroke="#1E293B"
+            strokeWidth="4.5"
+          />
+          <circle cx="118" cy="164" r="6" fill="#1E293B" />
+          <circle cx="115" cy="160" r="2.5" fill="#FFFFFF" />
+
+          <ellipse
+            cx="202"
+            cy="163"
+            rx={eyeRadiusX}
+            ry={eyeRadiusY}
+            fill="#FFFFFF"
+            stroke="#1E293B"
+            strokeWidth="4.5"
+          />
+          <circle cx="202" cy="164" r="6" fill="#1E293B" />
+          <circle cx="199" cy="160" r="2.5" fill="#FFFFFF" />
         </g>
       ) : (
         <g>
@@ -159,38 +221,69 @@ export const DefaultAvatarSvg: React.FC<DefaultAvatarSvgProps> = ({
         </g>
       )}
 
-      {/* Subtle eyebrows */}
-      <path
-        d={isTalking ? 'M 106 138 Q 118 133 130 138' : 'M 106 141 Q 118 138 130 141'}
-        fill="none"
-        stroke="#475569"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-      />
-      <path
-        d={isTalking ? 'M 190 138 Q 202 133 214 138' : 'M 190 141 Q 202 138 214 141'}
-        fill="none"
-        stroke="#475569"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-      />
+      {/* Eyebrows by Expression */}
+      {isAngry ? (
+        <g stroke="#1E293B" strokeWidth="4.5" strokeLinecap="round" fill="none">
+          <path d="M 103 137 L 133 148" />
+          <path d="M 217 137 L 187 148" />
+        </g>
+      ) : isShocked ? (
+        <g stroke="#475569" strokeWidth="3.5" strokeLinecap="round" fill="none">
+          <path d="M 104 132 Q 118 122 132 132" />
+          <path d="M 188 132 Q 202 122 216 132" />
+        </g>
+      ) : (
+        <g stroke="#475569" strokeWidth="3.5" strokeLinecap="round" fill="none">
+          <path d={isTalking ? 'M 106 138 Q 118 133 130 138' : 'M 106 141 Q 118 138 130 141'} />
+          <path d={isTalking ? 'M 190 138 Q 202 133 214 138' : 'M 190 141 Q 202 138 214 141'} />
+        </g>
+      )}
 
-      {/* Mouth: Open (Talking) vs Closed (Idle) */}
-      {isTalking ? (
+      {/* Mouth: Open (Talking) vs Closed (Idle) + Expression */}
+      {isShocked ? (
+        <ellipse
+          cx="160"
+          cy={isTalking ? 206 : 202}
+          rx={isTalking ? 14 : 10}
+          ry={isTalking ? 18 : 13}
+          fill="#881337"
+          stroke="#1E293B"
+          strokeWidth="4.5"
+        />
+      ) : isTalking ? (
         <g>
           <path
-            d="M 142 192 Q 160 187 178 192 C 181 214, 171 224, 160 224 C 149 224, 139 214, 142 192 Z"
+            d={
+              isAngry
+                ? 'M 140 198 Q 160 189 180 198 C 181 215, 171 221, 160 221 C 149 221, 139 215, 140 198 Z'
+                : 'M 142 192 Q 160 187 178 192 C 181 214, 171 224, 160 224 C 149 224, 139 214, 142 192 Z'
+            }
             fill="#881337"
             stroke="#1E293B"
             strokeWidth="4.5"
             strokeLinejoin="round"
           />
-          {/* Tongue */}
           <path
             d="M 147 211 Q 160 202 173 211 C 170 220, 165 222, 160 222 C 155 222, 150 220, 147 211 Z"
             fill="#FB7185"
           />
         </g>
+      ) : isAngry ? (
+        <path
+          d="M 144 203 Q 160 194 176 203"
+          fill="none"
+          stroke="#1E293B"
+          strokeWidth="5"
+          strokeLinecap="round"
+        />
+      ) : isHappy ? (
+        <path
+          d="M 142 194 Q 160 212 178 194"
+          fill="none"
+          stroke="#1E293B"
+          strokeWidth="5"
+          strokeLinecap="round"
+        />
       ) : (
         <path
           d="M 145 196 Q 160 207 175 196"

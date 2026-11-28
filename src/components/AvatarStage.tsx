@@ -1,9 +1,15 @@
 import React, { useEffect, useRef } from 'react';
-import { CustomAvatarImages } from '../types/avatar';
+import {
+  CustomAvatarImages,
+  EXPRESSIONS,
+  ExpressionId,
+  ExpressionImagesMap,
+} from '../types/avatar';
 import { DefaultAvatarSvg } from './DefaultAvatarSvg';
 
 interface AvatarStageProps {
-  customImages: CustomAvatarImages;
+  expressionImages: ExpressionImagesMap;
+  activeExpression: ExpressionId;
   isTalking: boolean;
   isBlinking: boolean;
   onTestTalkStart: () => void;
@@ -11,7 +17,13 @@ interface AvatarStageProps {
   isTestTalking: boolean;
 }
 
-function resolveActiveImage(
+function hasAnyImages(images: CustomAvatarImages): boolean {
+  return Boolean(
+    images.idle || images.talking || images.blinkIdle || images.blinkTalking
+  );
+}
+
+function resolveSlotFromSet(
   images: CustomAvatarImages,
   isTalking: boolean,
   isBlinking: boolean
@@ -29,7 +41,8 @@ function resolveActiveImage(
 }
 
 export const AvatarStage: React.FC<AvatarStageProps> = ({
-  customImages,
+  expressionImages,
+  activeExpression,
   isTalking,
   isBlinking,
   onTestTalkStart,
@@ -66,16 +79,25 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
     }
   }, [isTalking]);
 
-  const hasAnyCustom = Boolean(
-    customImages.idle ||
-      customImages.talking ||
-      customImages.blinkIdle ||
-      customImages.blinkTalking
-  );
+  const activeSet = expressionImages[activeExpression];
+  const neutralSet = expressionImages.neutral;
 
-  const activeImageSrc = hasAnyCustom
-    ? resolveActiveImage(customImages, isTalking, isBlinking)
-    : null;
+  const activeHasCustom = hasAnyImages(activeSet);
+  const neutralHasCustom = hasAnyImages(neutralSet);
+
+  let activeImageSrc: string | null = null;
+  let sourceDescription = 'Built-in Vector';
+
+  if (activeHasCustom) {
+    activeImageSrc = resolveSlotFromSet(activeSet, isTalking, isBlinking);
+    sourceDescription = 'Custom PNG';
+  } else if (activeExpression !== 'neutral' && neutralHasCustom) {
+    activeImageSrc = resolveSlotFromSet(neutralSet, isTalking, isBlinking);
+    sourceDescription = 'Using Neutral PNG';
+  }
+
+  const expressionLabel =
+    EXPRESSIONS.find((e) => e.id === activeExpression)?.label ?? 'Neutral';
 
   const activeStateLabel = isTalking
     ? isBlinking
@@ -88,14 +110,16 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   return (
     <section
       aria-label="Avatar preview stage"
-      className="relative flex flex-col items-center justify-center w-full min-h-[280px] sm:min-h-[340px] lg:min-h-[420px] rounded-2xl border border-[#252A36] transparency-checker overflow-hidden p-6"
+      className="relative flex flex-col items-center justify-center w-full min-h-[270px] sm:min-h-[330px] lg:min-h-[400px] rounded-2xl border border-[#252A36] transparency-checker overflow-hidden p-6"
     >
       {/* Top stage metadata row (unboxed plain text) */}
       <div className="absolute top-3.5 left-4 right-4 flex items-center justify-between gap-3 pointer-events-none">
-        <div className="flex items-center gap-2 text-xs text-slate-400">
-          <span className="font-medium text-slate-200">{activeStateLabel}</span>
+        <div className="flex items-center gap-2 text-xs text-slate-400 truncate">
+          <span className="font-medium text-slate-200">{expressionLabel}</span>
           <span aria-hidden="true">·</span>
-          <span>{hasAnyCustom ? 'Custom PNG' : 'Built-in Vector'}</span>
+          <span>{activeStateLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span className="truncate">{sourceDescription}</span>
         </div>
 
         <button
@@ -141,12 +165,16 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
           {activeImageSrc ? (
             <img
               src={activeImageSrc}
-              alt={`Avatar ${activeStateLabel}`}
+              alt={`${expressionLabel} Avatar ${activeStateLabel}`}
               className="w-full h-full object-contain select-none pointer-events-none"
               draggable={false}
             />
           ) : (
-            <DefaultAvatarSvg isTalking={isTalking} isBlinking={isBlinking} />
+            <DefaultAvatarSvg
+              expression={activeExpression}
+              isTalking={isTalking}
+              isBlinking={isBlinking}
+            />
           )}
         </div>
       </div>
