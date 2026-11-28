@@ -4,29 +4,47 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Mic, MicOff } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Mic, MicOff } from 'lucide-react';
 import { AvatarSlotGrid } from './components/AvatarSlotGrid';
 import { AvatarStage } from './components/AvatarStage';
+import { BackgroundControls } from './components/BackgroundControls';
 import { ExpressionSwitcher } from './components/ExpressionSwitcher';
+import { PositionControls } from './components/PositionControls';
+import { SceneControls } from './components/SceneControls';
 import { VolumeMeter } from './components/VolumeMeter';
 import { useAutoBlink } from './hooks/useAutoBlink';
 import { useMicEngine } from './hooks/useMicEngine';
 import {
   AvatarSlotKey,
+  BackgroundMedia,
+  BackgroundMode,
+  BreakAvatarMode,
   CustomAvatarImages,
+  DEFAULT_TRANSFORM,
   ExpressionId,
   ExpressionImagesMap,
+  SCENES,
+  SceneId,
+  StageSettings,
+  StageTransform,
   createEmptyExpressionImages,
   createEmptySlotImages,
 } from './types/avatar';
 import {
   deleteAvatarSlotBlob,
+  deleteBackgroundMediaBlob,
   deleteExpressionBlobs,
   loadAllAvatarSlots,
+  loadBackgroundMedia,
   loadMicSettings,
+  loadStageSettings,
   saveAvatarSlotBlob,
+  saveBackgroundMediaBlob,
   saveMicSettings,
+  saveStageSettings,
 } from './utils/avatarStorage';
+
+type ControlTab = 'slots' | 'position' | 'background';
 
 function revokeSetUrls(set: CustomAvatarImages) {
   (Object.values(set) as (string | null)[]).forEach((url) => {
@@ -39,22 +57,41 @@ function revokeAllExpressionUrls(map: ExpressionImagesMap) {
 }
 
 export default function App() {
-  const [initialSettings] = useState(() => loadMicSettings());
-  const [threshold, setThreshold] = useState<number>(initialSettings.threshold);
+  const [initialMicSettings] = useState(() => loadMicSettings());
+  const [threshold, setThreshold] = useState<number>(initialMicSettings.threshold);
   const [releaseDelayMs, setReleaseDelayMs] = useState<number>(
-    initialSettings.releaseDelayMs
+    initialMicSettings.releaseDelayMs
   );
+
+  const [stageSettings, setStageSettings] = useState<StageSettings>(() =>
+    loadStageSettings()
+  );
+
   const [activeExpression, setActiveExpression] = useState<ExpressionId>('neutral');
+  const [activeScene, setActiveScene] = useState<SceneId>('live');
+  const [activeTab, setActiveTab] = useState<ControlTab>('slots');
+
   const [expressionImages, setExpressionImages] = useState<ExpressionImagesMap>(() =>
     createEmptyExpressionImages()
   );
+  const [backgroundMedia, setBackgroundMedia] = useState<BackgroundMedia | null>(
+    null
+  );
+
+  const [countdownRemainingSec, setCountdownRemainingSec] = useState<number>(
+    () => loadStageSettings().countdownDurationSec
+  );
+  const [isCountdownRunning, setIsCountdownRunning] = useState<boolean>(false);
+
   const [isTestTalking, setIsTestTalking] = useState<boolean>(false);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   const meterFillRef = useRef<HTMLDivElement | null>(null);
   const volumeTextRef = useRef<HTMLSpanElement | null>(null);
   const imagesRef = useRef<ExpressionImagesMap>(expressionImages);
+  const bgMediaRef = useRef<BackgroundMedia | null>(backgroundMedia);
   imagesRef.current = expressionImages;
+  bgMediaRef.current = backgroundMedia;
 
   const isBlinking = useAutoBlink();
   const {
@@ -71,31 +108,58 @@ export default function App() {
     volumeTextRef,
   });
 
-  const effectiveTalking = isTalking || isTestTalking;
+  const isMutedByScene = activeScene !== 'live' && stageSettings.muteInBreak;
+  const effectiveTalking = !isMutedByScene && (isTalking || isTestTalking);
 
   // Persist mic tuning settings in localStorage
   useEffect(() => {
     saveMicSettings({ threshold, releaseDelayMs });
   }, [threshold, releaseDelayMs]);
 
-  // Hydrate saved PNG Blobs from IndexedDB on mount
+  // Persist stage settings (position, scale, backgrounds, scenes, safe-zone) in localStorage
+  useEffect(() => {
+    saveStageSettings(stageSettings);
+  }, [stageSettings]);
+
+  // Starting Soon countdown timer ticker
+  useEffect(() => {
+    if (!isCountdownRunning) return;
+    const timer = window.setInterval(() => {
+      setCountdownRemainingSec((prev) => {
+        if (prev <= 1) {
+          setIsCountdownRunning(false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [isCountdownRunning]);
+
+  // Hydrate saved avatar PNGs & custom background media from IndexedDB on mount
   useEffect(() => {
     let isCancelled = false;
 
-    loadAllAvatarSlots()
-      .then((loadedMap) => {
+    Promise.all([loadAllAvatarSlots(), loadBackgroundMedia()])
+      .then(([loadedMap, loadedBg]) => {
         if (isCancelled) {
           revokeAllExpressionUrls(loadedMap);
+          if (loadedBg) URL.revokeObjectURL(loadedBg.url);
           return;
         }
         setExpressionImages((prev) => {
           revokeAllExpressionUrls(prev);
           return loadedMap;
         });
+        setBackgroundMedia((prev) => {
+          if (prev) URL.revokeObjectURL(prev.url);
+          return loadedBg;
+        });
       })
       .catch(() => {
         if (!isCancelled) {
-          setStorageWarning('Could not load saved images from local browser storage.');
+          setStorageWarning('Could not load saved media from local browser storage.');
         }
       });
 
@@ -108,6 +172,9 @@ export default function App() {
   useEffect(() => {
     return () => {
       revokeAllExpressionUrls(imagesRef.current);
+      if (bgMediaRef.current) {
+        URL.revokeObjectURL(bgMediaRef.current.url);
+      }
     };
   }, []);
 
@@ -175,13 +242,89 @@ export default function App() {
     });
   }, []);
 
+  const handleChangeTransform = useCallback((nextTransform: StageTransform) => {
+    setStageSettings((prev) => ({
+      ...prev,
+      transform: nextTransform,
+    }));
+  }, []);
+
+  const handleResetTransform = useCallback(() => {
+    setStageSettings((prev) => ({
+      ...prev,
+      transform: DEFAULT_TRANSFORM,
+    }));
+  }, []);
+
+  const handleSelectSolidColor = useCallback((color: string) => {
+    setStageSettings((prev) => ({
+      ...prev,
+      bgMode: 'solid',
+      solidColor: color,
+    }));
+  }, []);
+
+  const handleSelectBgMode = useCallback((mode: BackgroundMode) => {
+    setStageSettings((prev) => ({
+      ...prev,
+      bgMode: mode,
+    }));
+  }, []);
+
+  const handleUploadBackground = useCallback((file: File) => {
+    const url = URL.createObjectURL(file);
+    setBackgroundMedia((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return {
+        url,
+        mimeType: file.type || 'image/png',
+        name: file.name || 'Custom Background',
+      };
+    });
+    setStageSettings((prev) => ({
+      ...prev,
+      bgMode: 'media',
+    }));
+
+    setStorageWarning(null);
+    saveBackgroundMediaBlob(file).catch(() => {
+      setStorageWarning(
+        'Background loaded for this session, but saving to local IndexedDB failed.'
+      );
+    });
+  }, []);
+
+  const handleClearBackgroundMedia = useCallback(() => {
+    setBackgroundMedia((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+    setStageSettings((prev) => ({
+      ...prev,
+      bgMode: 'solid',
+    }));
+
+    deleteBackgroundMediaBlob().catch(() => {
+      setStorageWarning('Removed background, but could not update local IndexedDB.');
+    });
+  }, []);
+
+  const handleChangeCountdownDuration = useCallback((seconds: number) => {
+    setIsCountdownRunning(false);
+    setCountdownRemainingSec(seconds);
+    setStageSettings((prev) => ({
+      ...prev,
+      countdownDurationSec: seconds,
+    }));
+  }, []);
+
   return (
     <div className="min-h-screen bg-[#0E1015] text-slate-100 flex flex-col">
       {/* Compact Header */}
       <header className="border-b border-[#1E222E] bg-[#0E1015]/95">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
-            PNG-Tuber Engine
+            PNG-Tuber Studio
           </h1>
           <div className="text-xs text-slate-400 whitespace-nowrap shrink-0">
             {isMicActive ? 'Microphone Active' : 'Microphone Idle'}
@@ -189,30 +332,157 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Single-Page Studio Workspace */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 sm:py-6 lg:py-8">
+      {/* Main Single-Page 9:16 Streaming Studio Workspace */}
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
-          {/* Left Column: Avatar Stage + Live Expression Switcher + Volume Meter + Start Mic */}
-          <div className="lg:col-span-7 space-y-4">
+          {/* Left Column: Scene Switcher + 9:16 Stage Canvas + Stage Utilities + Expression Switcher */}
+          <div className="lg:col-span-6 space-y-3.5">
+            {/* 3 Quick-Switch Scenes */}
+            <div
+              role="group"
+              aria-label="Stream scene switcher"
+              className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#161922] border border-[#252A36]"
+            >
+              {SCENES.map((scene) => {
+                const isActive = activeScene === scene.id;
+                return (
+                  <button
+                    key={scene.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setActiveScene(scene.id)}
+                    className={`min-h-[44px] px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                      isActive
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-slate-300 hover:text-white hover:bg-[#1E222E]'
+                    }`}
+                  >
+                    {scene.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Centered 9:16 Vertical Stage Canvas */}
             <AvatarStage
               expressionImages={expressionImages}
               activeExpression={activeExpression}
               isTalking={effectiveTalking}
               isBlinking={isBlinking}
-              onTestTalkStart={() => setIsTestTalking(true)}
-              onTestTalkEnd={() => setIsTestTalking(false)}
-              isTestTalking={isTestTalking}
+              transform={stageSettings.transform}
+              onChangeTransform={handleChangeTransform}
+              bgMode={stageSettings.bgMode}
+              solidColor={stageSettings.solidColor}
+              backgroundMedia={backgroundMedia}
+              activeScene={activeScene}
+              startingSoonText={stageSettings.startingSoonText}
+              brbText={stageSettings.brbText}
+              countdownEnabled={stageSettings.countdownEnabled}
+              countdownRemainingSec={countdownRemainingSec}
+              breakAvatarMode={stageSettings.breakAvatarMode}
+              showSafeZone={stageSettings.showSafeZone}
             />
 
+            {/* Stage Quick Tools: TikTok Safe-Zone Toggle + Hold to Test */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-pressed={stageSettings.showSafeZone}
+                onClick={() =>
+                  setStageSettings((prev) => ({
+                    ...prev,
+                    showSafeZone: !prev.showSafeZone,
+                  }))
+                }
+                className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                  stageSettings.showSafeZone
+                    ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
+                    : 'bg-[#161922] border-[#252A36] text-slate-300 hover:text-white hover:border-slate-500'
+                }`}
+              >
+                {stageSettings.showSafeZone ? (
+                  <Eye className="w-4 h-4 shrink-0" />
+                ) : (
+                  <EyeOff className="w-4 h-4 shrink-0" />
+                )}
+                <span className="truncate">TikTok Safe Zone</span>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={() => setIsTestTalking(true)}
+                onPointerUp={() => setIsTestTalking(false)}
+                onPointerLeave={() => setIsTestTalking(false)}
+                onPointerCancel={() => setIsTestTalking(false)}
+                onKeyDown={(e) => {
+                  if (e.key === ' ' || e.key === 'Enter') {
+                    e.preventDefault();
+                    setIsTestTalking(true);
+                  }
+                }}
+                onKeyUp={(e) => {
+                  if (e.key === ' ' || e.key === 'Enter') {
+                    e.preventDefault();
+                    setIsTestTalking(false);
+                  }
+                }}
+                className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                  isTestTalking
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                    : 'bg-[#161922] border-[#252A36] text-slate-300 hover:text-white hover:border-slate-500'
+                }`}
+              >
+                Hold to Test Bounce
+              </button>
+            </div>
+
+            {/* Live Expression Switcher */}
             <ExpressionSwitcher
               activeExpression={activeExpression}
               expressionImages={expressionImages}
               onSelectExpression={setActiveExpression}
             />
+          </div>
 
-            {/* Mic Engine Panel */}
+          {/* Right Column: Contextual Scene Settings + Mic Engine + Studio Controls */}
+          <div className="lg:col-span-6 space-y-4">
+            {/* Contextual Scene Settings (shown when Starting Soon or BRB is active) */}
+            <SceneControls
+              activeScene={activeScene}
+              startingSoonText={stageSettings.startingSoonText}
+              brbText={stageSettings.brbText}
+              countdownEnabled={stageSettings.countdownEnabled}
+              countdownDurationSec={stageSettings.countdownDurationSec}
+              countdownRemainingSec={countdownRemainingSec}
+              isCountdownRunning={isCountdownRunning}
+              breakAvatarMode={stageSettings.breakAvatarMode}
+              muteInBreak={stageSettings.muteInBreak}
+              onChangeStartingSoonText={(text) =>
+                setStageSettings((prev) => ({ ...prev, startingSoonText: text }))
+              }
+              onChangeBrbText={(text) =>
+                setStageSettings((prev) => ({ ...prev, brbText: text }))
+              }
+              onToggleCountdownEnabled={(enabled) =>
+                setStageSettings((prev) => ({ ...prev, countdownEnabled: enabled }))
+              }
+              onChangeCountdownDuration={handleChangeCountdownDuration}
+              onToggleCountdownRun={() => setIsCountdownRunning((prev) => !prev)}
+              onResetCountdown={() => {
+                setIsCountdownRunning(false);
+                setCountdownRemainingSec(stageSettings.countdownDurationSec);
+              }}
+              onChangeBreakAvatarMode={(mode: BreakAvatarMode) =>
+                setStageSettings((prev) => ({ ...prev, breakAvatarMode: mode }))
+              }
+              onToggleMuteInBreak={(mute) =>
+                setStageSettings((prev) => ({ ...prev, muteInBreak: mute }))
+              }
+            />
+
+            {/* Microphone Engine & Voice Gate */}
             <section
-              aria-label="Microphone controls and live meter"
+              aria-label="Microphone engine and voice gate"
               className="rounded-2xl bg-[#161922] border border-[#252A36] p-4 sm:p-5 space-y-4"
             >
               <VolumeMeter
@@ -255,68 +525,57 @@ export default function App() {
                   </>
                 )}
               </button>
-            </section>
-          </div>
 
-          {/* Right Column: Reactivity Controls + Per-Expression 4 Custom PNG Slots */}
-          <div className="lg:col-span-5 space-y-4">
-            {/* Sensitivity & Hold/Release Gate Controls */}
-            <section
-              aria-label="Voice reactivity controls"
-              className="rounded-2xl bg-[#161922] border border-[#252A36] p-4 sm:p-5 space-y-4"
-            >
-              <h2 className="text-sm font-semibold text-slate-100">Voice Gate</h2>
-
-              {/* Sensitivity Threshold Slider */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <label htmlFor="threshold-slider" className="font-medium text-slate-300">
-                    Sensitivity Threshold
-                  </label>
-                  <span className="font-mono-tabular text-amber-400 font-medium">
-                    {threshold}%
-                  </span>
+              <div className="border-t border-[#222734] pt-3.5 space-y-3.5">
+                {/* Sensitivity Threshold Slider */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label
+                      htmlFor="threshold-slider"
+                      className="font-medium text-slate-300"
+                    >
+                      Sensitivity Threshold
+                    </label>
+                    <span className="font-mono-tabular text-amber-400 font-medium">
+                      {threshold}%
+                    </span>
+                  </div>
+                  <input
+                    id="threshold-slider"
+                    type="range"
+                    min={2}
+                    max={95}
+                    step={1}
+                    value={threshold}
+                    onChange={(e) => setThreshold(Number(e.target.value))}
+                    className="studio-slider"
+                  />
                 </div>
-                <input
-                  id="threshold-slider"
-                  type="range"
-                  min={2}
-                  max={95}
-                  step={1}
-                  value={threshold}
-                  onChange={(e) => setThreshold(Number(e.target.value))}
-                  className="studio-slider"
-                />
-                <p className="text-[11px] text-slate-400">
-                  Avatar switches to talking when mic level crosses the amber marker.
-                </p>
-              </div>
 
-              <div className="border-t border-[#222734]" />
-
-              {/* Hold / Release Delay Slider */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <label htmlFor="release-slider" className="font-medium text-slate-300">
-                    Hold / Release Delay
-                  </label>
-                  <span className="font-mono-tabular text-slate-200 font-medium">
-                    {releaseDelayMs}ms
-                  </span>
+                {/* Hold / Release Delay Slider */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label
+                      htmlFor="release-slider"
+                      className="font-medium text-slate-300"
+                    >
+                      Hold / Release Delay
+                    </label>
+                    <span className="font-mono-tabular text-slate-200 font-medium">
+                      {releaseDelayMs}ms
+                    </span>
+                  </div>
+                  <input
+                    id="release-slider"
+                    type="range"
+                    min={0}
+                    max={400}
+                    step={10}
+                    value={releaseDelayMs}
+                    onChange={(e) => setReleaseDelayMs(Number(e.target.value))}
+                    className="studio-slider"
+                  />
                 </div>
-                <input
-                  id="release-slider"
-                  type="range"
-                  min={0}
-                  max={400}
-                  step={10}
-                  value={releaseDelayMs}
-                  onChange={(e) => setReleaseDelayMs(Number(e.target.value))}
-                  className="studio-slider"
-                />
-                <p className="text-[11px] text-slate-400">
-                  Keeps the mouth steady across brief pauses between syllables.
-                </p>
               </div>
             </section>
 
@@ -330,14 +589,70 @@ export default function App() {
               </div>
             )}
 
-            {/* 4 Custom PNG State Slots for the Active Expression */}
-            <AvatarSlotGrid
-              activeExpression={activeExpression}
-              customImages={expressionImages[activeExpression]}
-              onUploadSlot={handleUploadSlot}
-              onClearSlot={handleClearSlot}
-              onClearExpression={handleClearExpression}
-            />
+            {/* Segmented Dock for Avatar PNG Slots, Position & Scale, and Background */}
+            <div className="space-y-3">
+              <div
+                role="tablist"
+                aria-label="Stage customization panels"
+                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#161922] border border-[#252A36]"
+              >
+                {(
+                  [
+                    { id: 'slots', label: 'PNG Slots' },
+                    { id: 'position', label: 'Position & Scale' },
+                    { id: 'background', label: 'Background' },
+                  ] as const
+                ).map((tab) => {
+                  const selected = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`min-h-[42px] px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                        selected
+                          ? 'bg-[#252B3B] text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeTab === 'slots' && (
+                <AvatarSlotGrid
+                  activeExpression={activeExpression}
+                  customImages={expressionImages[activeExpression]}
+                  onUploadSlot={handleUploadSlot}
+                  onClearSlot={handleClearSlot}
+                  onClearExpression={handleClearExpression}
+                />
+              )}
+
+              {activeTab === 'position' && (
+                <PositionControls
+                  transform={stageSettings.transform}
+                  onChangeTransform={handleChangeTransform}
+                  onResetTransform={handleResetTransform}
+                />
+              )}
+
+              {activeTab === 'background' && (
+                <BackgroundControls
+                  bgMode={stageSettings.bgMode}
+                  solidColor={stageSettings.solidColor}
+                  backgroundMedia={backgroundMedia}
+                  onSelectSolidColor={handleSelectSolidColor}
+                  onUploadBackground={handleUploadBackground}
+                  onClearBackgroundMedia={handleClearBackgroundMedia}
+                  onSelectMode={handleSelectBgMode}
+                />
+              )}
+            </div>
           </div>
         </div>
       </main>

@@ -1,15 +1,22 @@
 import {
   AvatarSlotKey,
+  BackgroundMedia,
+  DEFAULT_STAGE_SETTINGS,
+  DEFAULT_TRANSFORM,
   ExpressionId,
   ExpressionImagesMap,
+  StageSettings,
   createEmptyExpressionImages,
 } from '../types/avatar';
 
 const DB_NAME = 'pngtuber_avatar_engine_db';
-const DB_VERSION = 1;
-const STORE_NAME = 'avatar_slots';
+const DB_VERSION = 2;
+const AVATAR_STORE = 'avatar_slots';
+const BACKGROUND_STORE = 'stage_background';
+const BACKGROUND_KEY = 'custom_bg';
 
 const MIC_SETTINGS_KEY = 'pngtuber:mic-settings:v1';
+const STAGE_SETTINGS_KEY = 'pngtuber:stage-settings:v1';
 
 export interface MicSettings {
   threshold: number;
@@ -29,6 +36,14 @@ interface StoredAvatarRecord {
   updatedAt: number;
 }
 
+interface StoredBackgroundRecord {
+  id: string;
+  blob: Blob;
+  mimeType: string;
+  name: string;
+  updatedAt: number;
+}
+
 function makeRecordId(expression: ExpressionId, slot: AvatarSlotKey): string {
   return `${expression}:${slot}`;
 }
@@ -44,8 +59,11 @@ function openDatabase(): Promise<IDBDatabase> {
 
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(AVATAR_STORE)) {
+        db.createObjectStore(AVATAR_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(BACKGROUND_STORE)) {
+        db.createObjectStore(BACKGROUND_STORE, { keyPath: 'id' });
       }
     };
 
@@ -62,8 +80,8 @@ export async function saveAvatarSlotBlob(
 ): Promise<void> {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
+    const tx = db.transaction(AVATAR_STORE, 'readwrite');
+    const store = tx.objectStore(AVATAR_STORE);
     const record: StoredAvatarRecord = {
       id: makeRecordId(expression, slot),
       expression,
@@ -89,8 +107,8 @@ export async function deleteAvatarSlotBlob(
 ): Promise<void> {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
+    const tx = db.transaction(AVATAR_STORE, 'readwrite');
+    const store = tx.objectStore(AVATAR_STORE);
     store.delete(makeRecordId(expression, slot));
     tx.oncomplete = () => {
       db.close();
@@ -109,8 +127,8 @@ export async function deleteExpressionBlobs(
   const slots: AvatarSlotKey[] = ['idle', 'talking', 'blinkIdle', 'blinkTalking'];
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
+    const tx = db.transaction(AVATAR_STORE, 'readwrite');
+    const store = tx.objectStore(AVATAR_STORE);
     slots.forEach((slot) => store.delete(makeRecordId(expression, slot)));
     tx.oncomplete = () => {
       db.close();
@@ -128,8 +146,8 @@ export async function loadAllAvatarSlots(): Promise<ExpressionImagesMap> {
   const db = await openDatabase();
 
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
+    const tx = db.transaction(AVATAR_STORE, 'readonly');
+    const store = tx.objectStore(AVATAR_STORE);
     const request = store.getAll();
 
     request.onsuccess = () => {
@@ -150,6 +168,75 @@ export async function loadAllAvatarSlots(): Promise<ExpressionImagesMap> {
     request.onerror = () => {
       db.close();
       reject(request.error ?? new Error('Failed to load saved images from IndexedDB.'));
+    };
+  });
+}
+
+export async function saveBackgroundMediaBlob(file: File): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(BACKGROUND_STORE, 'readwrite');
+    const store = tx.objectStore(BACKGROUND_STORE);
+    const record: StoredBackgroundRecord = {
+      id: BACKGROUND_KEY,
+      blob: file,
+      mimeType: file.type || 'image/png',
+      name: file.name || 'Custom Background',
+      updatedAt: Date.now(),
+    };
+    store.put(record);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('Failed to save background media to IndexedDB.'));
+    };
+  });
+}
+
+export async function loadBackgroundMedia(): Promise<BackgroundMedia | null> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(BACKGROUND_STORE, 'readonly');
+    const store = tx.objectStore(BACKGROUND_STORE);
+    const request = store.get(BACKGROUND_KEY);
+
+    request.onsuccess = () => {
+      const rec = request.result as StoredBackgroundRecord | undefined;
+      db.close();
+      if (rec && rec.blob instanceof Blob) {
+        resolve({
+          url: URL.createObjectURL(rec.blob),
+          mimeType: rec.mimeType || rec.blob.type || 'image/png',
+          name: rec.name || 'Custom Background',
+        });
+      } else {
+        resolve(null);
+      }
+    };
+
+    request.onerror = () => {
+      db.close();
+      reject(request.error ?? new Error('Failed to load background media from IndexedDB.'));
+    };
+  });
+}
+
+export async function deleteBackgroundMediaBlob(): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(BACKGROUND_STORE, 'readwrite');
+    const store = tx.objectStore(BACKGROUND_STORE);
+    store.delete(BACKGROUND_KEY);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('Failed to remove background media from IndexedDB.'));
     };
   });
 }
@@ -179,6 +266,78 @@ export function loadMicSettings(): MicSettings {
 export function saveMicSettings(settings: MicSettings): void {
   try {
     localStorage.setItem(MIC_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.min(max, Math.max(min, val));
+}
+
+export function loadStageSettings(): StageSettings {
+  try {
+    const raw = localStorage.getItem(STAGE_SETTINGS_KEY);
+    if (!raw) return DEFAULT_STAGE_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<StageSettings>;
+
+    const transform = {
+      offsetX: clampNumber(
+        parsed.transform?.offsetX,
+        -60,
+        60,
+        DEFAULT_TRANSFORM.offsetX
+      ),
+      offsetY: clampNumber(
+        parsed.transform?.offsetY,
+        -60,
+        60,
+        DEFAULT_TRANSFORM.offsetY
+      ),
+      scale: clampNumber(parsed.transform?.scale, 50, 200, DEFAULT_TRANSFORM.scale),
+    };
+
+    return {
+      transform,
+      bgMode: parsed.bgMode === 'media' ? 'media' : 'solid',
+      solidColor:
+        typeof parsed.solidColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.solidColor)
+          ? parsed.solidColor
+          : DEFAULT_STAGE_SETTINGS.solidColor,
+      showSafeZone: Boolean(parsed.showSafeZone),
+      startingSoonText:
+        typeof parsed.startingSoonText === 'string'
+          ? parsed.startingSoonText
+          : DEFAULT_STAGE_SETTINGS.startingSoonText,
+      brbText:
+        typeof parsed.brbText === 'string'
+          ? parsed.brbText
+          : DEFAULT_STAGE_SETTINGS.brbText,
+      countdownEnabled:
+        typeof parsed.countdownEnabled === 'boolean'
+          ? parsed.countdownEnabled
+          : DEFAULT_STAGE_SETTINGS.countdownEnabled,
+      countdownDurationSec: clampNumber(
+        parsed.countdownDurationSec,
+        30,
+        3600,
+        DEFAULT_STAGE_SETTINGS.countdownDurationSec
+      ),
+      breakAvatarMode: parsed.breakAvatarMode === 'hide' ? 'hide' : 'dim',
+      muteInBreak:
+        typeof parsed.muteInBreak === 'boolean'
+          ? parsed.muteInBreak
+          : DEFAULT_STAGE_SETTINGS.muteInBreak,
+    };
+  } catch {
+    return DEFAULT_STAGE_SETTINGS;
+  }
+}
+
+export function saveStageSettings(settings: StageSettings): void {
+  try {
+    localStorage.setItem(STAGE_SETTINGS_KEY, JSON.stringify(settings));
   } catch {
     // Ignore storage quota or private-mode errors
   }
