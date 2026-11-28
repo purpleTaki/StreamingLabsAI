@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Minimize2, Sun, X } from 'lucide-react';
+import { Eye, EyeOff, Minimize2, Sun, X } from 'lucide-react';
 import { EXPRESSIONS, ExpressionId, SCENES, SceneId } from '../types/avatar';
 
 interface BroadcastFloatingControlsProps {
@@ -8,9 +8,12 @@ interface BroadcastFloatingControlsProps {
   wakeLockEnabled: boolean;
   wakeLockActive: boolean;
   wakeLockSupported: boolean;
+  chatVisible: boolean;
+  hasChatUrl: boolean;
   onSelectScene: (scene: SceneId) => void;
   onSelectExpression: (expression: ExpressionId) => void;
   onToggleWakeLock: () => void;
+  onToggleChat: () => void;
   onExitBroadcast: () => void;
 }
 
@@ -24,9 +27,12 @@ export const BroadcastFloatingControls: React.FC<
   wakeLockEnabled,
   wakeLockActive,
   wakeLockSupported,
+  chatVisible,
+  hasChatUrl,
   onSelectScene,
   onSelectExpression,
   onToggleWakeLock,
+  onToggleChat,
   onExitBroadcast,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -129,7 +135,7 @@ export const BroadcastFloatingControls: React.FC<
         </button>
       </div>
 
-      {/* Bottom row: Quick Expressions + Wake Lock status toggle */}
+      {/* Bottom row: Quick Expressions + Chat Eye Toggle + Wake Lock Toggle */}
       <div className="flex items-center gap-1.5">
         <div className="grid grid-cols-4 gap-1 flex-1 min-w-0">
           {EXPRESSIONS.map((expr) => {
@@ -153,6 +159,35 @@ export const BroadcastFloatingControls: React.FC<
             );
           })}
         </div>
+
+        {/* Chat Visibility Quick Eye Toggle */}
+        <button
+          type="button"
+          aria-pressed={chatVisible}
+          onClick={() => {
+            onToggleChat();
+            scheduleAutoFade();
+          }}
+          title={
+            !hasChatUrl
+              ? 'No Chat URL set'
+              : chatVisible
+                ? 'Hide Live Chat Overlay'
+                : 'Show Live Chat Overlay'
+          }
+          className={`min-h-[36px] px-2 rounded-lg text-[11px] font-medium flex items-center gap-1 shrink-0 transition-colors whitespace-nowrap ${
+            chatVisible && hasChatUrl
+              ? 'bg-sky-500/20 border border-sky-400/60 text-sky-200'
+              : 'bg-white/8 border border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          {chatVisible ? (
+            <Eye className="w-3 h-3" />
+          ) : (
+            <EyeOff className="w-3 h-3" />
+          )}
+          <span>Chat</span>
+        </button>
 
         {wakeLockSupported && (
           <button

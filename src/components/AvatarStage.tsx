@@ -4,6 +4,7 @@ import {
   BackgroundMode,
   BackgroundTransform,
   BreakAvatarMode,
+  ChatOverlaySettings,
   CustomAvatarImages,
   EXPRESSIONS,
   ExpressionId,
@@ -30,6 +31,8 @@ interface AvatarStageProps {
   interactWithEmbed: boolean;
   bgTransform: BackgroundTransform;
   onChangeBgTransform: (next: BackgroundTransform) => void;
+  chatOverlay: ChatOverlaySettings;
+  onChangeChatOverlay: (next: ChatOverlaySettings) => void;
   activeScene: SceneId;
   startingSoonText: string;
   brbText: string;
@@ -77,6 +80,8 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   interactWithEmbed,
   bgTransform,
   onChangeBgTransform,
+  chatOverlay,
+  onChangeChatOverlay,
   activeScene,
   startingSoonText,
   brbText,
@@ -92,6 +97,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
 
   const [isDraggingAvatar, setIsDraggingAvatar] = useState(false);
   const [isPanningBg, setIsPanningBg] = useState(false);
+  const [isDraggingChat, setIsDraggingChat] = useState(false);
 
   const avatarDragRef = useRef<{
     pointerId: number;
@@ -107,6 +113,14 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
     startY: number;
     originOffsetX: number;
     originOffsetY: number;
+  } | null>(null);
+
+  const chatDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originPosX: number;
+    originPosY: number;
   } | null>(null);
 
   useEffect(() => {
@@ -137,6 +151,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   }, [isTalking]);
 
   const validEmbedUrl = isValidEmbedUrl(embedUrl);
+  const validChatUrl = isValidEmbedUrl(chatOverlay.url);
   const isEmbedInteractive = bgMode === 'embed' && Boolean(validEmbedUrl) && interactWithEmbed;
 
   const handleAvatarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -225,6 +240,49 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
     if (bgPanRef.current?.pointerId === e.pointerId) {
       bgPanRef.current = null;
       setIsPanningBg(false);
+    }
+  };
+
+  const handleChatPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isBroadcastMode || isEmbedInteractive) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDraggingChat(true);
+    chatDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originPosX: chatOverlay.posX,
+      originPosY: chatOverlay.posY,
+    };
+  };
+
+  const handleChatPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = chatDragRef.current;
+    const stageEl = stageRef.current;
+    if (!drag || !stageEl || drag.pointerId !== e.pointerId) return;
+
+    const rect = stageEl.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    const deltaXPercent = ((e.clientX - drag.startX) / rect.width) * 100;
+    const deltaYPercent = ((e.clientY - drag.startY) / rect.height) * 100;
+
+    const nextX = Math.max(-20, Math.min(85, drag.originPosX + deltaXPercent));
+    const nextY = Math.max(-20, Math.min(85, drag.originPosY + deltaYPercent));
+
+    onChangeChatOverlay({
+      ...chatOverlay,
+      posX: Math.round(nextX * 10) / 10,
+      posY: Math.round(nextY * 10) / 10,
+    });
+  };
+
+  const handleChatPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (chatDragRef.current?.pointerId === e.pointerId) {
+      chatDragRef.current = null;
+      setIsDraggingChat(false);
     }
   };
 
@@ -374,6 +432,43 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
               className={`w-full h-full will-change-transform ${
                 isEmbedInteractive ? 'pointer-events-auto' : 'pointer-events-none'
               }`}
+            />
+          </div>
+        )}
+
+        {/* Layer 1.5: Draggable & Resizable Transparent Live Chat Overlay */}
+        {chatOverlay.visible && validChatUrl && (
+          <div
+            onPointerDown={handleChatPointerDown}
+            onPointerMove={handleChatPointerMove}
+            onPointerUp={handleChatPointerEnd}
+            onPointerCancel={handleChatPointerEnd}
+            style={{
+              left: `${chatOverlay.posX}%`,
+              top: `${chatOverlay.posY}%`,
+              width: `${chatOverlay.widthPercent}%`,
+              height: `${chatOverlay.heightPercent}%`,
+              opacity: chatOverlay.opacity / 100,
+            }}
+            className={`absolute z-[8] rounded-xl overflow-hidden transition-shadow ${
+              isBroadcastMode || isEmbedInteractive
+                ? 'pointer-events-none'
+                : isDraggingChat
+                  ? 'pointer-events-auto touch-none cursor-grabbing ring-2 ring-sky-400/80 bg-sky-400/5'
+                  : 'pointer-events-auto touch-none cursor-move hover:ring-1 hover:ring-sky-400/60'
+            }`}
+            title={
+              isBroadcastMode || isEmbedInteractive
+                ? undefined
+                : 'Drag to reposition live chat'
+            }
+          >
+            <iframe
+              src={validChatUrl}
+              title="Live chat overlay"
+              allow="autoplay"
+              style={{ border: 0, backgroundColor: 'transparent' }}
+              className="w-full h-full pointer-events-none"
             />
           </div>
         )}

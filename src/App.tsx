@@ -18,6 +18,7 @@ import { AvatarStage } from './components/AvatarStage';
 import { BackgroundControls } from './components/BackgroundControls';
 import { BlinkControls } from './components/BlinkControls';
 import { BroadcastFloatingControls } from './components/BroadcastFloatingControls';
+import { ChatControls } from './components/ChatControls';
 import { ExpressionSwitcher } from './components/ExpressionSwitcher';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PositionControls } from './components/PositionControls';
@@ -33,8 +34,10 @@ import {
   BackgroundTransform,
   BlinkSettings,
   BreakAvatarMode,
+  ChatOverlaySettings,
   CustomAvatarImages,
   DEFAULT_BACKGROUND_TRANSFORM,
+  DEFAULT_CHAT_OVERLAY,
   DEFAULT_TRANSFORM,
   ExpressionId,
   ExpressionImagesMap,
@@ -49,6 +52,7 @@ import {
   deleteAvatarSlotBlob,
   deleteBackgroundMediaBlob,
   deleteExpressionBlobs,
+  isValidEmbedUrl,
   loadAllAvatarSlots,
   loadBackgroundMedia,
   loadBlinkSettings,
@@ -61,7 +65,7 @@ import {
   saveStageSettings,
 } from './utils/avatarStorage';
 
-type ControlTab = 'slots' | 'position' | 'background' | 'blink';
+type ControlTab = 'slots' | 'position' | 'background' | 'blink' | 'chat';
 
 function revokeSetUrls(set: CustomAvatarImages) {
   (Object.values(set) as (string | null)[]).forEach((url) => {
@@ -391,6 +395,44 @@ export default function App() {
     }));
   }, []);
 
+  const handleChangeChatOverlay = useCallback((nextChat: ChatOverlaySettings) => {
+    setStageSettings((prev) => ({
+      ...prev,
+      chatOverlay: nextChat,
+    }));
+  }, []);
+
+  const handleClearChatUrl = useCallback(() => {
+    setStageSettings((prev) => ({
+      ...prev,
+      chatOverlay: {
+        ...prev.chatOverlay,
+        url: '',
+      },
+    }));
+  }, []);
+
+  const handleResetChatLayout = useCallback(() => {
+    setStageSettings((prev) => ({
+      ...prev,
+      chatOverlay: {
+        ...DEFAULT_CHAT_OVERLAY,
+        url: prev.chatOverlay.url,
+        visible: prev.chatOverlay.visible,
+      },
+    }));
+  }, []);
+
+  const handleToggleChatVisible = useCallback(() => {
+    setStageSettings((prev) => ({
+      ...prev,
+      chatOverlay: {
+        ...prev.chatOverlay,
+        visible: !prev.chatOverlay.visible,
+      },
+    }));
+  }, []);
+
   const handleChangeCountdownDuration = useCallback((seconds: number) => {
     setIsCountdownRunning(false);
     setCountdownRemainingSec(seconds);
@@ -516,6 +558,8 @@ export default function App() {
               interactWithEmbed={interactWithEmbed}
               bgTransform={stageSettings.bgTransform}
               onChangeBgTransform={handleChangeBgTransform}
+              chatOverlay={stageSettings.chatOverlay}
+              onChangeChatOverlay={handleChangeChatOverlay}
               activeScene={activeScene}
               startingSoonText={stageSettings.startingSoonText}
               brbText={stageSettings.brbText}
@@ -737,12 +781,12 @@ export default function App() {
                 </div>
               )}
 
-              {/* Segmented Dock for Avatar PNG Slots, Position & Scale, Background, and Blink */}
+              {/* Segmented Dock for Avatar PNG Slots, Position & Scale, Background, Blink, and Chat */}
               <div className="space-y-3">
                 <div
                   role="tablist"
                   aria-label="Stage customization panels"
-                  className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#161922] border border-[#252A36]"
+                  className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#161922] border border-[#252A36]"
                 >
                   {(
                     [
@@ -750,6 +794,7 @@ export default function App() {
                       { id: 'position', label: 'Position' },
                       { id: 'background', label: 'Backdrop' },
                       { id: 'blink', label: 'Blink' },
+                      { id: 'chat', label: 'Chat' },
                     ] as const
                   ).map((tab) => {
                     const selected = activeTab === tab.id;
@@ -760,7 +805,7 @@ export default function App() {
                         role="tab"
                         aria-selected={selected}
                         onClick={() => setActiveTab(tab.id)}
-                        className={`min-h-[42px] px-2 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                        className={`min-h-[42px] px-1 sm:px-2 py-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
                           selected
                             ? 'bg-[#252B3B] text-white'
                             : 'text-slate-400 hover:text-slate-200'
@@ -817,6 +862,15 @@ export default function App() {
                     onTriggerManualBlink={triggerManualBlink}
                   />
                 )}
+
+                {activeTab === 'chat' && (
+                  <ChatControls
+                    settings={stageSettings.chatOverlay}
+                    onChangeSettings={handleChangeChatOverlay}
+                    onClearUrl={handleClearChatUrl}
+                    onResetLayout={handleResetChatLayout}
+                  />
+                )}
               </div>
             </div>
           )}
@@ -831,9 +885,12 @@ export default function App() {
           wakeLockEnabled={wakeLockEnabled}
           wakeLockActive={wakeLock.isLocked}
           wakeLockSupported={wakeLock.isSupported}
+          chatVisible={stageSettings.chatOverlay.visible}
+          hasChatUrl={Boolean(isValidEmbedUrl(stageSettings.chatOverlay.url))}
           onSelectScene={setActiveScene}
           onSelectExpression={setActiveExpression}
           onToggleWakeLock={() => setWakeLockEnabled((prev) => !prev)}
+          onToggleChat={handleToggleChatVisible}
           onExitBroadcast={handleExitBroadcast}
         />
       )}

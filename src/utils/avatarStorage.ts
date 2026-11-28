@@ -4,6 +4,7 @@ import {
   BlinkSettings,
   DEFAULT_BACKGROUND_TRANSFORM,
   DEFAULT_BLINK_SETTINGS,
+  DEFAULT_CHAT_OVERLAY,
   DEFAULT_STAGE_SETTINGS,
   DEFAULT_TRANSFORM,
   ExpressionId,
@@ -335,6 +336,47 @@ export function loadStageSettings(): StageSettings {
         ? parsed.bgMode
         : 'solid';
 
+    const chatOverlay = {
+      url:
+        typeof parsed.chatOverlay?.url === 'string'
+          ? parsed.chatOverlay.url
+          : DEFAULT_CHAT_OVERLAY.url,
+      visible:
+        typeof parsed.chatOverlay?.visible === 'boolean'
+          ? parsed.chatOverlay.visible
+          : DEFAULT_CHAT_OVERLAY.visible,
+      posX: clampNumber(
+        parsed.chatOverlay?.posX,
+        -20,
+        85,
+        DEFAULT_CHAT_OVERLAY.posX
+      ),
+      posY: clampNumber(
+        parsed.chatOverlay?.posY,
+        -20,
+        85,
+        DEFAULT_CHAT_OVERLAY.posY
+      ),
+      widthPercent: clampNumber(
+        parsed.chatOverlay?.widthPercent,
+        25,
+        100,
+        DEFAULT_CHAT_OVERLAY.widthPercent
+      ),
+      heightPercent: clampNumber(
+        parsed.chatOverlay?.heightPercent,
+        15,
+        90,
+        DEFAULT_CHAT_OVERLAY.heightPercent
+      ),
+      opacity: clampNumber(
+        parsed.chatOverlay?.opacity,
+        20,
+        100,
+        DEFAULT_CHAT_OVERLAY.opacity
+      ),
+    };
+
     return {
       transform,
       bgMode,
@@ -344,6 +386,7 @@ export function loadStageSettings(): StageSettings {
           : DEFAULT_STAGE_SETTINGS.solidColor,
       embedUrl: typeof parsed.embedUrl === 'string' ? parsed.embedUrl : '',
       bgTransform,
+      chatOverlay,
       showSafeZone: Boolean(parsed.showSafeZone),
       startingSoonText:
         typeof parsed.startingSoonText === 'string'

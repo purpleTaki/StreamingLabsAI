@@ -49,12 +49,23 @@ export interface BlinkSettings {
   durationMs: number; // 80 to 300
 }
 
+export interface ChatOverlaySettings {
+  url: string;
+  visible: boolean;
+  posX: number; // Percentage from left (-20 to 85)
+  posY: number; // Percentage from top (-20 to 85)
+  widthPercent: number; // Percentage of stage width (25 to 100)
+  heightPercent: number; // Percentage of stage height (15 to 90)
+  opacity: number; // Percentage (20 to 100)
+}
+
 export interface StageSettings {
   transform: StageTransform;
   bgMode: BackgroundMode;
   solidColor: string;
   embedUrl: string;
   bgTransform: BackgroundTransform;
+  chatOverlay: ChatOverlaySettings;
   showSafeZone: boolean;
   startingSoonText: string;
   brbText: string;
@@ -147,12 +158,23 @@ export const DEFAULT_BLINK_SETTINGS: BlinkSettings = {
   durationMs: 150,
 };
 
+export const DEFAULT_CHAT_OVERLAY: ChatOverlaySettings = {
+  url: '',
+  visible: true,
+  posX: 4,
+  posY: 58,
+  widthPercent: 56,
+  heightPercent: 36,
+  opacity: 100,
+};
+
 export const DEFAULT_STAGE_SETTINGS: StageSettings = {
   transform: DEFAULT_TRANSFORM,
   bgMode: 'solid',
   solidColor: '#0F172A',
   embedUrl: '',
   bgTransform: DEFAULT_BACKGROUND_TRANSFORM,
+  chatOverlay: DEFAULT_CHAT_OVERLAY,
   showSafeZone: false,
   startingSoonText: 'Stream Starting Soon',
   brbText: 'Be Right Back',
